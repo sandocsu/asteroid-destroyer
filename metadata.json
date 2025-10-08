@@ -1,0 +1,5 @@
+{
+  "name": "Solar Drift",
+  "description": "A minimalist 3D space survival game. Pilot a spaceship through a dense asteroid field near a star and see how long you can survive. Use W, A, S, D to navigate and avoid collisions.",
+  "requestFramePermissions": []
+}

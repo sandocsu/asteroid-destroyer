@@ -1,0 +1,31 @@
+<!-- Main container for the game -->
+<div class="relative w-screen h-screen overflow-hidden bg-black">
+  <!-- The canvas where the 3D game will be rendered -->
+  <canvas #canvas class="absolute top-0 left-0 w-full h-full"></canvas>
+
+  <!-- UI Overlay for score and game info -->
+  <div class="absolute top-0 left-0 w-full p-4 text-white font-mono flex justify-between items-center z-10">
+    <div>
+      <h1 class="text-2xl font-bold tracking-wider text-cyan-300 drop-shadow-[0_2px_2px_rgba(0,255,255,0.5)]">SOLAR DRIFT</h1>
+      <p class="text-sm text-gray-400">SURVIVAL TIME: {{ survivalTime().toFixed(2) }}s</p>
+    </div>
+    <div class="text-right text-gray-400 text-sm hidden sm:block">
+        <p>W / S : UP / DOWN</p>
+        <p>A / D : LEFT / RIGHT</p>
+        <p>SPACE : FIRE</p>
+    </div>
+  </div>
+
+  <!-- Game Over Screen -->
+  @if (isGameOver()) {
+    <div class="absolute inset-0 bg-black bg-opacity-70 flex flex-col justify-center items-center z-20 backdrop-blur-sm">
+      <div class="text-center text-white p-8 rounded-lg">
+        <h2 class="text-6xl font-bold text-red-500 drop-shadow-[0_2px_2px_rgba(255,0,0,0.6)]">GAME OVER</h2>
+        <p class="mt-4 text-2xl font-mono">You survived for <span class="text-cyan-300 font-bold">{{ survivalTime().toFixed(2) }}</span> seconds.</p>
+        <button (click)="restartGame()" class="mt-8 px-8 py-3 bg-cyan-500 text-black font-bold rounded-md hover:bg-cyan-400 transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-cyan-300 focus:ring-opacity-50">
+          RESTART
+        </button>
+      </div>
+    </div>
+  }
+</div>
