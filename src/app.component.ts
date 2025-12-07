@@ -10,7 +10,12 @@ declare const THREE: any;
 export class AppComponent implements OnDestroy {
   // Signals for managing game state reactively in the template.
   isGameOver = signal<boolean>(false);
+  gameStarted = signal<boolean>(false);
+  isPaused = signal<boolean>(false);
   survivalTime = signal<number>(0);
+
+  // Difficulty settings
+  difficulty = signal<'easy' | 'medium' | 'hard'>('medium');
 
   // Get a reference to the canvas element from the template.
   canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
@@ -35,15 +40,23 @@ export class AppComponent implements OnDestroy {
   private animationFrameId: number | null = null;
   private startTime: number = 0;
   private asteroidSpawnInterval: any;
+  private asteroidSpawnIntervalTime = 1000;
   private lastShotTime = 0;
   private shootCooldown = 200; // milliseconds
+
+  // Camera control variables
+  private cameraRadius = 30;
+  private cameraTheta = 0;
+  private cameraPhi = Math.PI / 3; // Start looking slightly down
+  private isDragging = false;
+  private previousMousePosition = { x: 0, y: 0 };
 
   constructor() {
     // `afterNextRender` is a zoneless-friendly hook for browser-specific initializations.
     afterNextRender(() => {
       this.initThree();
       this.setupEventListeners();
-      this.startGame();
+      this.animate();
     });
   }
 
@@ -53,6 +66,11 @@ export class AppComponent implements OnDestroy {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('resize', this.onWindowResize);
+    window.removeEventListener('mousedown', this.onMouseDown);
+    window.removeEventListener('mousemove', this.onMouseMove);
+    window.removeEventListener('mouseup', this.onMouseUp);
+    window.removeEventListener('wheel', this.onWheel);
+    window.removeEventListener('contextmenu', this.onContextMenu);
     if (this.renderer) {
       this.renderer.dispose();
     }
@@ -75,7 +93,7 @@ export class AppComponent implements OnDestroy {
     this.renderer.setPixelRatio(window.devicePixelRatio);
 
     // 4. Lighting: Illuminate the scene.
-    const ambientLight = new THREE.AmbientLight(0xcccccc, 1); // Soft ambient light
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.8); // Strong ambient light
     this.scene.add(ambientLight);
 
     const sunLight = new THREE.PointLight(0xffddaa, 2.5, 2000);
@@ -89,34 +107,31 @@ export class AppComponent implements OnDestroy {
   }
 
   private createSpaceship(): void {
-    // The player's ship is a group of meshes for a more realistic look.
     this.spaceship = new THREE.Group();
 
-    // Main Body
-    const bodyGeometry = new THREE.CylinderGeometry(0.2, 1, 4, 8);
-    const bodyMaterial = new THREE.MeshStandardMaterial({
-      color: 0x999999,
-      metalness: 0.8,
-      roughness: 0.4
-    });
-    const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
-    body.position.y = -1;
-    this.spaceship.add(body);
+    // Simple Cone Spaceship
+    const geometry = new THREE.ConeGeometry(1, 4, 32);
+    const material = new THREE.MeshStandardMaterial({ color: 0x00ff00, metalness: 0.5, roughness: 0.5 });
+    const cone = new THREE.Mesh(geometry, material);
 
-    // Cockpit
-    const cockpitGeometry = new THREE.SphereGeometry(0.8, 16, 16);
-    const cockpitMaterial = new THREE.MeshStandardMaterial({
-      color: 0x00aaff,
-      metalness: 0.3,
-      roughness: 0.2,
-      transparent: true,
-      opacity: 0.7
-    });
-    const cockpit = new THREE.Mesh(cockpitGeometry, cockpitMaterial);
-    cockpit.position.y = 1;
-    this.spaceship.add(cockpit);
+    // Rotate cone to point forward (negative Z)
+    cone.rotation.x = -Math.PI / 2;
 
-    this.spaceship.rotation.x = Math.PI / 2; // Point it forward
+    this.spaceship.add(cone);
+
+    // Add engine glow
+    const engineGeometry = new THREE.ConeGeometry(0.5, 1, 32);
+    const engineMaterial = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
+    const engine = new THREE.Mesh(engineGeometry, engineMaterial);
+    engine.position.z = 2;
+    engine.rotation.x = Math.PI / 2;
+    this.spaceship.add(engine);
+
+    // Add a point light attached to the spaceship
+    const shipLight = new THREE.PointLight(0xffffff, 1, 20);
+    shipLight.position.set(0, 2, 0);
+    this.spaceship.add(shipLight);
+
     this.spaceship.position.z = 20;
     this.scene.add(this.spaceship);
   }
@@ -149,10 +164,10 @@ export class AppComponent implements OnDestroy {
     const starGeometry = new THREE.BufferGeometry();
     const starVertices = [];
     for (let i = 0; i < 10000; i++) {
-        const x = (Math.random() - 0.5) * 2000;
-        const y = (Math.random() - 0.5) * 2000;
-        const z = (Math.random() - 0.5) * 2000;
-        starVertices.push(x, y, z);
+      const x = (Math.random() - 0.5) * 2000;
+      const y = (Math.random() - 0.5) * 2000;
+      const z = (Math.random() - 0.5) * 2000;
+      starVertices.push(x, y, z);
     }
     starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starVertices, 3));
     const starMaterial = new THREE.PointsMaterial({ color: 0xffffff, size: 0.7 });
@@ -161,34 +176,42 @@ export class AppComponent implements OnDestroy {
   }
 
   private createAsteroid(): void {
-    // Irregular sphere for asteroids.
-    const radius = Math.random() * 2 + 1;
+    // Irregular sphere for asteroids with variable size.
+    // Radius between 1 and 4
+    const radius = Math.random() * 3 + 1;
     const geometry = new THREE.SphereGeometry(radius, 12, 12);
 
     // Deform vertices to make it look irregular
     const positionAttribute = geometry.getAttribute('position');
     for (let i = 0; i < positionAttribute.count; i++) {
-        const vertex = new THREE.Vector3().fromBufferAttribute(positionAttribute, i);
-        vertex.normalize().multiplyScalar(radius + Math.random() * 0.5);
-        positionAttribute.setXYZ(i, vertex.x, vertex.y, vertex.z);
+      const vertex = new THREE.Vector3().fromBufferAttribute(positionAttribute, i);
+      vertex.normalize().multiplyScalar(radius + Math.random() * 0.5);
+      positionAttribute.setXYZ(i, vertex.x, vertex.y, vertex.z);
     }
     geometry.computeVertexNormals();
 
     const material = new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.2, roughness: 0.8 });
     const asteroid = new THREE.Mesh(geometry, material);
 
+    // Set HP based on size (radius)
+    // Larger asteroids have more HP.
+    asteroid.userData = {
+      hp: Math.floor(radius),
+      maxHp: Math.floor(radius)
+    };
+
     // Position asteroids randomly in front of the camera.
     asteroid.position.set(
-        (Math.random() - 0.5) * 80,
-        (Math.random() - 0.5) * 80,
-        this.camera.position.z - 200 - Math.random() * 200
+      (Math.random() - 0.5) * 80,
+      (Math.random() - 0.5) * 80,
+      this.camera.position.z - 200 - Math.random() * 200
     );
     asteroid.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
 
     this.asteroids.push(asteroid);
     this.scene.add(asteroid);
   }
-  
+
   private fireProjectile(): void {
     // Fire a projectile from the spaceship if cooldown has passed.
     const now = Date.now();
@@ -214,16 +237,70 @@ export class AppComponent implements OnDestroy {
     this.onKeyDown = this.onKeyDown.bind(this);
     this.onKeyUp = this.onKeyUp.bind(this);
     this.onWindowResize = this.onWindowResize.bind(this);
+    this.onMouseDown = this.onMouseDown.bind(this);
+    this.onMouseMove = this.onMouseMove.bind(this);
+    this.onMouseUp = this.onMouseUp.bind(this);
+    this.onWheel = this.onWheel.bind(this);
+    this.onContextMenu = this.onContextMenu.bind(this);
 
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('resize', this.onWindowResize);
+    window.addEventListener('mousedown', this.onMouseDown);
+    window.addEventListener('mousemove', this.onMouseMove);
+    window.addEventListener('mouseup', this.onMouseUp);
+    window.addEventListener('wheel', this.onWheel, { passive: false });
+    window.addEventListener('contextmenu', this.onContextMenu);
+  }
+
+  private onMouseDown(event: MouseEvent): void {
+    if (event.button === 2) { // Right mouse button
+      this.isDragging = true;
+      this.previousMousePosition = { x: event.clientX, y: event.clientY };
+    }
+  }
+
+  private onMouseMove(event: MouseEvent): void {
+    if (this.isDragging) {
+      const deltaX = event.clientX - this.previousMousePosition.x;
+      const deltaY = event.clientY - this.previousMousePosition.y;
+
+      this.cameraTheta -= deltaX * 0.01;
+      this.cameraPhi -= deltaY * 0.01;
+
+      // Clamp phi to avoid flipping
+      this.cameraPhi = Math.max(0.1, Math.min(Math.PI - 0.1, this.cameraPhi));
+
+      this.previousMousePosition = { x: event.clientX, y: event.clientY };
+    }
+  }
+
+  private onMouseUp(event: MouseEvent): void {
+    if (event.button === 2) {
+      this.isDragging = false;
+    }
+  }
+
+  private onWheel(event: WheelEvent): void {
+    if (this.gameStarted() && !this.isPaused()) {
+      event.preventDefault();
+      this.cameraRadius += event.deltaY * 0.05;
+      this.cameraRadius = Math.max(10, Math.min(100, this.cameraRadius));
+    }
+  }
+
+  private onContextMenu(event: MouseEvent): void {
+    event.preventDefault();
   }
 
   private onKeyDown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && this.gameStarted() && !this.isGameOver()) {
+      this.isPaused.update(v => !v);
+    }
+
     this.keysPressed[event.key.toLowerCase()] = true;
-    if (event.key === ' ' && !this.isGameOver()) {
-        this.fireProjectile();
+    if (event.key === ' ' && !this.isGameOver() && this.gameStarted() && !this.isPaused()) {
+      this.fireProjectile();
     }
   }
 
@@ -237,14 +314,39 @@ export class AppComponent implements OnDestroy {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   }
 
-  private startGame(): void {
+  setDifficulty(level: 'easy' | 'medium' | 'hard'): void {
+    this.difficulty.set(level);
+  }
+
+  startGame(): void {
+    this.gameStarted.set(true);
     this.isGameOver.set(false);
+    this.isPaused.set(false);
     this.survivalTime.set(0);
     this.startTime = Date.now();
 
+    // Apply difficulty settings
+    switch (this.difficulty()) {
+      case 'easy':
+        this.forwardSpeed = 0.1;
+        this.moveSpeed = 0.15;
+        this.asteroidSpawnIntervalTime = 1500;
+        break;
+      case 'medium':
+        this.forwardSpeed = 0.2;
+        this.moveSpeed = 0.2;
+        this.asteroidSpawnIntervalTime = 1000;
+        break;
+      case 'hard':
+        this.forwardSpeed = 0.4;
+        this.moveSpeed = 0.3;
+        this.asteroidSpawnIntervalTime = 600;
+        break;
+    }
+
     // Reset spaceship position
     if (this.spaceship) {
-        this.spaceship.position.set(0, 0, 20);
+      this.spaceship.position.set(0, 0, 20);
     }
 
     // Clear old game objects
@@ -255,13 +357,33 @@ export class AppComponent implements OnDestroy {
 
     // Spawn initial asteroids
     for (let i = 0; i < 10; i++) {
-        this.createAsteroid();
+      this.createAsteroid();
     }
 
     // Start spawning new asteroids periodically
-    this.asteroidSpawnInterval = setInterval(() => this.createAsteroid(), 1000);
+    if (this.asteroidSpawnInterval) clearInterval(this.asteroidSpawnInterval);
+    this.asteroidSpawnInterval = setInterval(() => this.createAsteroid(), this.asteroidSpawnIntervalTime);
+  }
 
-    this.animate();
+  resumeGame(): void {
+    this.isPaused.set(false);
+  }
+
+  returnToMenu(): void {
+    this.stopGame();
+    this.gameStarted.set(false);
+    this.isPaused.set(false);
+
+    // Cleanup scene
+    this.asteroids.forEach(a => this.scene.remove(a));
+    this.asteroids = [];
+    this.projectiles.forEach(p => this.scene.remove(p));
+    this.projectiles = [];
+
+    // Reset spaceship
+    if (this.spaceship) {
+      this.spaceship.position.set(0, 0, 20);
+    }
   }
 
   restartGame(): void {
@@ -270,30 +392,24 @@ export class AppComponent implements OnDestroy {
   }
 
   private stopGame(): void {
-    if (this.animationFrameId) {
-        cancelAnimationFrame(this.animationFrameId);
-        this.animationFrameId = null;
-    }
     clearInterval(this.asteroidSpawnInterval);
   }
 
   private animate(): void {
-    if (this.isGameOver()) {
-        return;
-    }
-
     // Schedule the next frame.
     this.animationFrameId = requestAnimationFrame(() => this.animate());
 
-    // Update game state.
-    this.updateSpaceshipPosition();
-    this.updateAsteroids();
-    this.updateProjectiles();
-    this.checkCollisions();
+    if (this.gameStarted() && !this.isGameOver() && !this.isPaused()) {
+      // Update game state.
+      this.updateSpaceshipPosition();
+      this.updateAsteroids();
+      this.updateProjectiles();
+      this.checkCollisions();
 
-    // Update survival time
-    this.survivalTime.set((Date.now() - this.startTime) / 1000);
-    this.cdr.detectChanges(); // Manually trigger change detection for the timer
+      // Update survival time
+      this.survivalTime.set((Date.now() - this.startTime) / 1000);
+      this.cdr.detectChanges(); // Manually trigger change detection for the timer
+    }
 
     // Render the scene.
     this.renderer.render(this.scene, this.camera);
@@ -306,34 +422,46 @@ export class AppComponent implements OnDestroy {
     if (this.keysPressed['a']) this.spaceship.position.x -= this.moveSpeed;
     if (this.keysPressed['d']) this.spaceship.position.x += this.moveSpeed;
 
+    // Boundaries
+    const boundaryX = 40;
+    const boundaryY = 25;
+    this.spaceship.position.x = Math.max(-boundaryX, Math.min(boundaryX, this.spaceship.position.x));
+    this.spaceship.position.y = Math.max(-boundaryY, Math.min(boundaryY, this.spaceship.position.y));
+
     // Automatic forward movement for all objects.
     this.spaceship.position.z -= this.forwardSpeed;
-    this.camera.position.z -= this.forwardSpeed;
     this.sun.position.z -= this.forwardSpeed;
+
+    // Update camera position based on spherical coordinates relative to spaceship
+    this.camera.position.x = this.spaceship.position.x + this.cameraRadius * Math.sin(this.cameraPhi) * Math.sin(this.cameraTheta);
+    this.camera.position.y = this.spaceship.position.y + this.cameraRadius * Math.cos(this.cameraPhi);
+    this.camera.position.z = this.spaceship.position.z + this.cameraRadius * Math.sin(this.cameraPhi) * Math.cos(this.cameraTheta);
+
+    this.camera.lookAt(this.spaceship.position);
   }
 
   private updateAsteroids(): void {
     // Move asteroids and remove ones that are behind the camera.
     for (let i = this.asteroids.length - 1; i >= 0; i--) {
-        const asteroid = this.asteroids[i];
+      const asteroid = this.asteroids[i];
 
-        if (asteroid.position.z > this.camera.position.z + 50) {
-            this.scene.remove(asteroid);
-            this.asteroids.splice(i, 1);
-        }
+      if (asteroid.position.z > this.camera.position.z + 50) {
+        this.scene.remove(asteroid);
+        this.asteroids.splice(i, 1);
+      }
     }
   }
 
   private updateProjectiles(): void {
     // Move projectiles forward and remove them if they go off-screen.
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
-        const projectile = this.projectiles[i];
-        projectile.position.z -= this.projectileSpeed;
+      const projectile = this.projectiles[i];
+      projectile.position.z -= this.projectileSpeed;
 
-        if (projectile.position.z < this.camera.position.z - 250) {
-            this.scene.remove(projectile);
-            this.projectiles.splice(i, 1);
-        }
+      if (projectile.position.z < this.camera.position.z - 250) {
+        this.scene.remove(projectile);
+        this.projectiles.splice(i, 1);
+      }
     }
   }
 
@@ -341,37 +469,43 @@ export class AppComponent implements OnDestroy {
     // 1. Check for spaceship collision with asteroids.
     const shipBox = new THREE.Box3().setFromObject(this.spaceship);
     for (const asteroid of this.asteroids) {
-        const asteroidBox = new THREE.Box3().setFromObject(asteroid);
-        if (shipBox.intersectsBox(asteroidBox)) {
-            this.isGameOver.set(true);
-            this.stopGame();
-            this.cdr.detectChanges();
-            return; // Game over, no need to check other collisions.
-        }
+      const asteroidBox = new THREE.Box3().setFromObject(asteroid);
+      if (shipBox.intersectsBox(asteroidBox)) {
+        this.isGameOver.set(true);
+        this.stopGame();
+        this.cdr.detectChanges();
+        return; // Game over, no need to check other collisions.
+      }
     }
 
     // 2. Check for projectile collisions with asteroids.
     // Iterate backwards to safely remove elements during the loop.
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
-        const projectile = this.projectiles[i];
-        const projectileBox = new THREE.Box3().setFromObject(projectile);
+      const projectile = this.projectiles[i];
+      const projectileBox = new THREE.Box3().setFromObject(projectile);
 
-        for (let j = this.asteroids.length - 1; j >= 0; j--) {
-            const asteroid = this.asteroids[j];
-            const asteroidBox = new THREE.Box3().setFromObject(asteroid);
+      for (let j = this.asteroids.length - 1; j >= 0; j--) {
+        const asteroid = this.asteroids[j];
+        const asteroidBox = new THREE.Box3().setFromObject(asteroid);
 
-            if (projectileBox.intersectsBox(asteroidBox)) {
-                // On collision, remove both the asteroid and the projectile.
-                this.scene.remove(asteroid);
-                this.asteroids.splice(j, 1);
+        if (projectileBox.intersectsBox(asteroidBox)) {
+          // Hit! Reduce HP.
+          asteroid.userData.hp--;
 
-                this.scene.remove(projectile);
-                this.projectiles.splice(i, 1);
+          // Remove projectile.
+          this.scene.remove(projectile);
+          this.projectiles.splice(i, 1);
 
-                // Since projectile is gone, break inner loop to check next projectile.
-                break;
-            }
+          if (asteroid.userData.hp <= 0) {
+            // Destroy asteroid if HP is depleted.
+            this.scene.remove(asteroid);
+            this.asteroids.splice(j, 1);
+          }
+
+          // Since projectile is gone, break inner loop to check next projectile.
+          break;
         }
+      }
     }
   }
 }

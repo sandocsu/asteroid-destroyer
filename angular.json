@@ -17,7 +17,10 @@
               "browser": "."
             },
             "browser": "index.tsx",
-            "tsConfig": "tsconfig.json"
+            "tsConfig": "tsconfig.json",
+            "assets": [
+              "src/assets"
+            ]
           },
           "configurations": {
             "production": {
@@ -48,5 +51,8 @@
         }
       }
     }
+  },
+  "cli": {
+    "analytics": "686ef9da-2a46-49f9-b7c1-63c00d3a8286"
   }
 }

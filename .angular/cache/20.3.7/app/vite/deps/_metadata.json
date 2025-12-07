@@ -1,0 +1,34 @@
+{
+  "hash": "19838f45",
+  "configHash": "00e6f9cc",
+  "lockfileHash": "f4da2e04",
+  "browserHash": "700a5e16",
+  "optimized": {
+    "@angular/compiler": {
+      "src": "../../../../../../node_modules/@angular/compiler/fesm2022/compiler.mjs",
+      "file": "@angular_compiler.js",
+      "fileHash": "b143508c",
+      "needsInterop": false
+    },
+    "@angular/core": {
+      "src": "../../../../../../node_modules/@angular/core/fesm2022/core.mjs",
+      "file": "@angular_core.js",
+      "fileHash": "e3569355",
+      "needsInterop": false
+    },
+    "@angular/platform-browser": {
+      "src": "../../../../../../node_modules/@angular/platform-browser/fesm2022/platform-browser.mjs",
+      "file": "@angular_platform-browser.js",
+      "fileHash": "b143a850",
+      "needsInterop": false
+    }
+  },
+  "chunks": {
+    "chunk-ATAKJ3GP": {
+      "file": "chunk-ATAKJ3GP.js"
+    },
+    "chunk-GOMI4DH3": {
+      "file": "chunk-GOMI4DH3.js"
+    }
+  }
+}
